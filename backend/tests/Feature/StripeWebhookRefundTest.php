@@ -240,4 +240,68 @@ class StripeWebhookRefundTest extends TestCase
         $this->assertEquals('PAYMENT_SUCCEEDED_AFTER_RESERVATION_EXPIRED', $freshPayment->failure_reason);
         $this->assertNull($freshPayment->refunded_at);
     }
+
+    public function test_handles_charge_refunded_webhook_event_correctly(): void
+    {
+        $reservation = Reservation::create([
+            'organization_id' => $this->organization->id,
+            'customer_email' => 'customer.refund@example.com',
+            'status' => Reservation::STATUS_CONFIRMED,
+            'expires_at' => now()->addMinutes(5),
+            'confirmed_at' => now(),
+        ]);
+
+        $order = Order::create([
+            'organization_id' => $this->organization->id,
+            'reservation_id' => $reservation->id,
+            'order_number' => 'ORD-CHARGE-REFUND-001',
+            'customer_email' => 'customer.refund@example.com',
+            'total_amount_minor_units' => 50000,
+            'currency' => 'USD',
+            'status' => Order::STATUS_PAID,
+        ]);
+
+        $payment = Payment::create([
+            'organization_id' => $this->organization->id,
+            'order_id' => $order->id,
+            'provider' => 'STRIPE',
+            'provider_payment_intent_id' => 'pi_test_charge_refund_001',
+            'amount_minor_units' => 50000,
+            'currency' => 'USD',
+            'status' => Payment::STATUS_SUCCEEDED,
+        ]);
+
+        $payloadJson = json_encode([
+            'id' => 'evt_test_charge_refunded_001',
+            'type' => 'charge.refunded',
+            'data' => [
+                'object' => [
+                    'id' => 'ch_test_charge_001',
+                    'payment_intent' => 'pi_test_charge_refund_001',
+                    'amount_refunded' => 50000,
+                    'refunded' => true,
+                ],
+            ],
+        ], JSON_THROW_ON_ERROR);
+
+        $signatureHeader = $this->verifier->generateSignatureHeader($payloadJson, $this->webhookSecret, time());
+
+        $response = $this->call(
+            method: 'POST',
+            uri: '/api/v1/webhooks/stripe',
+            server: [
+                'CONTENT_TYPE' => 'application/json',
+                'HTTP_STRIPE_SIGNATURE' => $signatureHeader,
+            ],
+            content: $payloadJson
+        );
+
+        $response->assertStatus(200)
+            ->assertJsonPath('data.status', 'charge_refunded')
+            ->assertJsonPath('data.payment_id', $payment->id);
+
+        $freshPayment = $payment->fresh();
+        $this->assertEquals(Payment::STATUS_REFUNDED, $freshPayment->status);
+        $this->assertNotNull($freshPayment->refunded_at);
+    }
 }
