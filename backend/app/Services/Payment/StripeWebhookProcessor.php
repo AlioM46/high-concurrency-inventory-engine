@@ -293,9 +293,28 @@ class StripeWebhookProcessor
         $order->save();
 
         if ($payment) {
-            $payment->status = Payment::STATUS_PENDING; // بانتظار استدعاء الاسترداد المالي في Task 4.6
+            $payment->status = Payment::STATUS_PENDING;
             $payment->failure_reason = 'PAYMENT_SUCCEEDED_AFTER_RESERVATION_EXPIRED';
             $payment->save();
+
+            try {
+                $refundResult = $this->stripePaymentService->refundPayment(
+                    payment: $payment,
+                    reason: 'Payment succeeded after reservation expired. Product returned to inventory.',
+                    metadata: [
+                        'order_number' => $order->order_number,
+                        'reservation_id' => (string) $order->reservation_id,
+                        'trigger' => 'automated_late_payment_refund',
+                    ]
+                );
+                Log::info("Automated refund issued for Order [{$order->order_number}], Refund ID [{$refundResult['refund_id']}].");
+            } catch (\Throwable $e) {
+                Log::critical("Automated refund failed for Payment [{$payment->id}], Order [{$order->order_number}]: {$e->getMessage()}", [
+                    'payment_id' => $payment->id,
+                    'order_id' => $order->id,
+                    'exception' => $e,
+                ]);
+            }
         }
 
         $webhookRecord->update([
