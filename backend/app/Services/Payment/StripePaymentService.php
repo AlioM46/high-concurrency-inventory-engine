@@ -189,4 +189,97 @@ class StripePaymentService
 
         return null;
     }
+
+    /**
+     * Issue an automated refund via Stripe Refunds API for a given Payment.
+     *
+     * =========================================================================================
+     * [المهمة 4.6: تنفيذ الاسترداد المالي التلقائي عبر Stripe Refunds API]
+     * =========================================================================================
+     * 1. التحقق من وجود provider_payment_intent_id لمنع إرسال طلب ناقص لـ Stripe.
+     * 2. إرسال مفتاح Idempotency-Key ثابت (ref_{payment_id}_{intent_id}) لضمان عدم إرجاع
+     *    المبلغ مرتين أبداً حتى لو أُعيدت المحاولة بسبب انقطاع الشبكة.
+     * 3. تحديث سجل الدفعة محلياً إلى REFUNDED مع توثيق وقت الاسترداد ورقم الاسترداد من Stripe.
+     * =========================================================================================
+     *
+     * @param Payment $payment
+     * @param string $reason Human-readable explanation
+     * @param array<string, mixed> $metadata Additional tracking metadata
+     * @return array{
+     *     refund_id: string,
+     *     amount_minor_units: int,
+     *     currency: string,
+     *     status: string
+     * }
+     * @throws PaymentException
+     */
+    public function refundPayment(Payment $payment, string $reason = 'requested_by_customer', array $metadata = []): array
+    {
+        if (! $payment->provider_payment_intent_id) {
+            throw new PaymentException(
+                message: "Cannot refund payment [{$payment->id}]: Missing provider_payment_intent_id.",
+                errorCode: 'MISSING_PAYMENT_INTENT_ID',
+                statusCode: 422
+            );
+        }
+
+        // Prevent duplicate refunds across network retries using deterministic Idempotency-Key
+        $idempotencyKey = "ref_{$payment->id}_{$payment->provider_payment_intent_id}";
+
+        // Stripe Refunds API only accepts specific enum values for `reason`
+        $stripeReason = match ($reason) {
+            'duplicate' => 'duplicate',
+            'fraudulent' => 'fraudulent',
+            default => 'requested_by_customer',
+        };
+
+        $response = Http::withToken($this->secretKey)
+            ->withHeaders([
+                'Idempotency-Key' => $idempotencyKey,
+            ])
+            ->asForm()
+            ->post("{$this->apiBaseUrl}/refunds", [
+                'payment_intent' => $payment->provider_payment_intent_id,
+                'reason' => $stripeReason,
+                'metadata' => array_merge([
+                    'payment_id' => (string) $payment->id,
+                    'order_id' => (string) $payment->order_id,
+                    'refund_note' => substr($reason, 0, 500),
+                ], $metadata),
+            ]);
+
+        if (! $response->successful()) {
+            $errorMessage = $response->json('error.message') ?? 'Unknown error from Stripe Refunds API';
+            Log::error('Stripe refund request failed', [
+                'payment_id' => $payment->id,
+                'intent_id' => $payment->provider_payment_intent_id,
+                'status' => $response->status(),
+                'error' => $response->json(),
+            ]);
+
+            throw new PaymentException(
+                message: "Stripe Refund error: {$errorMessage}",
+                errorCode: 'STRIPE_REFUND_ERROR',
+                statusCode: 502
+            );
+        }
+
+        $refundData = $response->json();
+        $refundId = (string) ($refundData['id'] ?? '');
+
+        $payment->update([
+            'status' => Payment::STATUS_REFUNDED,
+            'refunded_at' => now(),
+            'failure_reason' => "Refunded: {$reason} (Stripe Refund ID: {$refundId})",
+        ]);
+
+        Log::info("Stripe Refund [{$refundId}] successfully executed for Payment [{$payment->id}], Order [{$payment->order_id}].");
+
+        return [
+            'refund_id' => $refundId,
+            'amount_minor_units' => (int) ($refundData['amount'] ?? $payment->amount_minor_units),
+            'currency' => (string) ($refundData['currency'] ?? $payment->currency),
+            'status' => (string) ($refundData['status'] ?? 'succeeded'),
+        ];
+    }
 }
