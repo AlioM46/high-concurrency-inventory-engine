@@ -385,15 +385,30 @@ class StripeWebhookProcessor
     {
         $charge = $event['data']['object'] ?? [];
         $paymentIntentId = (string) ($charge['payment_intent'] ?? '');
+        $paymentId = (string) ($charge['metadata']['payment_id'] ?? '');
 
+        $payment = null;
         if ($paymentIntentId) {
             $payment = Payment::where('provider_payment_intent_id', $paymentIntentId)->first();
-            if ($payment) {
-                $payment->update([
-                    'status' => Payment::STATUS_REFUNDED,
-                    'refunded_at' => now(),
-                ]);
-            }
+        }
+
+        if (! $payment && $paymentId) {
+            $payment = Payment::find($paymentId);
+        }
+
+        if ($payment) {
+            $payment->update([
+                'status' => Payment::STATUS_REFUNDED,
+                'refunded_at' => $payment->refunded_at ?? now(),
+                'failure_reason' => $payment->failure_reason ?: 'Refund confirmed via Stripe charge.refunded webhook event.',
+            ]);
+
+            Log::info("Stripe Webhook: Charge refund confirmed for Payment [{$payment->id}], Order [{$payment->order_id}].");
+        } else {
+            Log::warning("Stripe Webhook [{$webhookRecord->event_id}]: charge.refunded received but no matching payment found.", [
+                'payment_intent' => $paymentIntentId,
+                'payment_id' => $paymentId,
+            ]);
         }
 
         $webhookRecord->update([
@@ -407,6 +422,7 @@ class StripeWebhookProcessor
             'event_type' => $webhookRecord->event_type,
             'is_duplicate' => false,
             'webhook_event_id' => $webhookRecord->id,
+            'payment_id' => $payment?->id,
             'requires_refund' => false,
         ];
     }
