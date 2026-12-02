@@ -43,7 +43,7 @@
 - [x] **Task 4.3:** Build Stripe Webhook receiver with signature validation. 🟢
 - [x] **Task 4.4:** Implement Webhook deduplication using `payment_webhook_events` table. 🟢
 - [x] **Task 4.5:** Implement Expiry vs. Payment Race Condition guard (Atomic Compare-and-Swap). 🟢
-- [ ] **Task 4.6:** Implement automated refund trigger if payment succeeds on an already expired reservation. 🔴
+- [x] **Task 4.6:** Implement automated refund trigger if payment succeeds on an already expired reservation. 🟢
 
 ---
 
