@@ -14,7 +14,8 @@ use Illuminate\Support\Facades\Log;
 class StripeWebhookProcessor
 {
     public function __construct(
-        protected StockMovementService $stockMovementService
+        protected StockMovementService $stockMovementService,
+        protected StripePaymentService $stripePaymentService
     ) {}
 
     /**
