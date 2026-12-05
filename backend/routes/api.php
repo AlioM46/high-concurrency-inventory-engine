@@ -5,12 +5,14 @@ use App\Http\Controllers\Api\V1\InventoryController;
 use App\Http\Controllers\Api\V1\OrderController;
 use App\Http\Controllers\Api\V1\OrderPaymentController;
 use App\Http\Controllers\Api\V1\ProductController;
+use App\Http\Controllers\Api\V1\ReconciliationController;
 use App\Http\Controllers\Api\V1\ReservationController;
 use App\Http\Controllers\Api\V1\StripeWebhookController;
 use App\Http\Controllers\Api\V1\WarehouseController;
+use App\Http\Middleware\RequestTracingMiddleware;
 use Illuminate\Support\Facades\Route;
 
-Route::prefix('v1')->group(function () {
+Route::prefix('v1')->middleware(RequestTracingMiddleware::class)->group(function () {
     // Phase 2 Health Check
     Route::get('/health', HealthCheckController::class);
 
@@ -24,6 +26,7 @@ Route::prefix('v1')->group(function () {
     Route::get('/inventory', [InventoryController::class, 'index']);
     Route::get('/inventory/product/{productId}', [InventoryController::class, 'showByProduct']);
     Route::post('/inventory/adjustments', [InventoryController::class, 'adjust'])->middleware('idempotent');
+    Route::get('/reconciliation/report', ReconciliationController::class);
 
     // Step 5: Reservation Endpoints
     Route::post('/reservations/pessimistic', [ReservationController::class, 'storePessimistic'])->middleware('idempotent');

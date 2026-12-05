@@ -7,6 +7,7 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Reservation;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class OrderService
@@ -27,7 +28,7 @@ class OrderService
      */
     public function createFromReservation(array $data): Order
     {
-        return DB::transaction(function () use ($data) {
+        $order = DB::transaction(function () use ($data) {
             // 1. Lock the reservation row with items and product warehouse to prevent concurrent binds.
             // =========================================================================================
             // لماذا نحتاج lockForUpdate() هنا؟ لحماية النظام من كارثتين متزامنتين (Two Race Conditions):
@@ -122,6 +123,14 @@ class OrderService
 
             return $order->load(['items.product', 'reservation']);
         });
+
+        Log::info('Order created from reservation', [
+            'tenant_id' => (string) $order->getAttribute('organization_id'),
+            'order_id' => (string) $order->getKey(),
+            'reservation_id' => (string) $order->getAttribute('reservation_id'),
+        ]);
+
+        return $order;
     }
 
     /**
